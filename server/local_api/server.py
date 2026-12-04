@@ -388,7 +388,12 @@ def openai_chat_completions(req: OpenAIChatRequest):
         )
 
         if req.stream:
-            if getattr(live_engine.config, "architecture", "") == "qwen35":
+            if hasattr(live_engine, "format_chat") and hasattr(live_engine, "chat_stop_sequences"):
+                formatted_prompt = live_engine.format_chat(
+                    messages_dicts, tools=req.tools, thinking=bool(req.thinking)
+                )
+                stop_seqs = list(live_engine.chat_stop_sequences)
+            elif getattr(live_engine.config, "architecture", "") == "qwen35":
                 formatted_prompt = Qwen35Engine.format_qwen_chat_prompt(
                     messages_dicts,
                     tools=req.tools,

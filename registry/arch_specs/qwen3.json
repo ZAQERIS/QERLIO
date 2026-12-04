@@ -1,0 +1,57 @@
+{
+  "family": "qwen3",
+  "rotary": "halves",
+  "qkv": "separate",
+  "mlp": "gated",
+  "activation": "silu",
+  "norm": "rms",
+  "head_norm": true,
+  "qkv_bias": false,
+  "tied_output": true,
+  "tokenizer": "bpe",
+  "chat": "embedded",
+  "freq_factor_tensors": [],
+  "status": "verified",
+  "blockers": [],
+  "evidence": {
+    "models": {
+      "Qwen3-0.6B-Q8_0.gguf": {
+        "passed": true,
+        "checks": [
+          {
+            "rotary": "halves",
+            "decode": {
+              "worst_rel_error_by_type": {
+                "F32": 0.0,
+                "Q8_0": 0.0
+              },
+              "passed": true
+            },
+            "exact": {
+              "prompt_tokens": 23,
+              "top1": "8/8",
+              "logit_max_rel": 0.0,
+              "logit_mean_rel": 0.0,
+              "logit_min_corr": 1.0,
+              "decode_tokens_per_s": 1.57,
+              "near_ties": 0,
+              "passed": true
+            },
+            "quantized": {
+              "tokenizer_match": true,
+              "chat_prompt_tokens_match": true,
+              "prompt_tokens": 23,
+              "top1": "8/8",
+              "logit_max_rel": 0.2625,
+              "logit_mean_rel": 0.06054,
+              "logit_min_corr": 0.998772,
+              "decode_tokens_per_s": 3.66,
+              "passed": true
+            },
+            "passed": true
+          }
+        ]
+      }
+    }
+  }
+}

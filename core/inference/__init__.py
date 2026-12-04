@@ -70,11 +70,15 @@ def load_gguf_engine(
     preload_weights: Optional[bool] = None,
     memory_limit_bytes: Optional[int] = None,
 ) -> Union[SeedOssEngine, Qwen35Engine]:
-    """Load the appropriate native inference engine (`SeedOssEngine` or `Qwen35Engine`)
-    based on `general.architecture` in the GGUF header.
+    """Load the native engine for `general.architecture`: `SeedOssEngine`, `Qwen35Engine`, or
+    `GenericDecoderEngine` for families with a verified spec in `registry/arch_specs/`.
     """
     with GGUFLoader(gguf_path, header_only=True) as hdr:
         arch = hdr.metadata.get("general.architecture")
+        tensor_types = [info.type_id for info in hdr.tensors.values()]
+    from core.inference.dequant import ensure_decodable
+
+    ensure_decodable(tensor_types)
 
     if arch == "seed_oss":
         return SeedOssEngine(
@@ -90,9 +94,17 @@ def load_gguf_engine(
             preload_weights=preload_weights,
             memory_limit_bytes=memory_limit_bytes,
         )
-    raise UnsupportedArchitectureError(
-        f"Unsupported GGUF architecture: {arch!r}. Supported: 'seed_oss', 'qwen35'."
-    )
+    from core.inference.arch_spec import enabled_spec
+    from core.inference.generic_decoder import GenericDecoderEngine
+
+    if isinstance(arch, str) and enabled_spec(arch) is not None:
+        return GenericDecoderEngine(
+            gguf_path,
+            max_context_length=max_context_length,
+            preload_weights=preload_weights,
+            memory_limit_bytes=memory_limit_bytes,
+        )
+    raise UnsupportedArchitectureError(f"Unsupported model family: {arch}.")
 
 
 __all__ = [

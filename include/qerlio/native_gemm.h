@@ -76,6 +76,35 @@ QERLIO_GEMM_API int qerlio_gemm_q8_0_f32(
 );
 
 /**
+ * Same contract as qerlio_gemm_q4_k_f32, for GGML Q5_0 weights ((k / 32) * 22 bytes per row).
+ */
+QERLIO_GEMM_API int qerlio_gemm_q5_0_f32(
+    const float* x,
+    const uint8_t* w_rows,
+    float* y,
+    int64_t m,
+    int64_t n,
+    int64_t k,
+    int64_t row_start,
+    int64_t row_end
+);
+
+/**
+ * Same contract as qerlio_gemm_q4_k_f32, for GGML Q2_0 weights ((k / 64) * 18 bytes per row):
+ * per 64 weights one fp16 scale, then 2-bit codes c (low bits first) meaning (c - 1) * scale.
+ */
+QERLIO_GEMM_API int qerlio_gemm_q2_0_f32(
+    const float* x,
+    const uint8_t* w_rows,
+    float* y,
+    int64_t m,
+    int64_t n,
+    int64_t k,
+    int64_t row_start,
+    int64_t row_end
+);
+
+/**
  * Same contract as qerlio_gemm_q4_k_f32, for uncompressed float32 weights (k floats per row).
  */
 QERLIO_GEMM_API int qerlio_gemm_f32(

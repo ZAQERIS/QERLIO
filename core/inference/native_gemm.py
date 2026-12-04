@@ -23,6 +23,8 @@ from core.inference.dequant import (
     GGML_TYPE_Q4_K,
     GGML_TYPE_Q6_K,
     GGML_TYPE_Q8_0,
+    GGML_TYPE_Q2_0,
+    GGML_TYPE_Q5_0,
     compute_tensor_bytes,
     get_block_size,
 )
@@ -33,7 +35,7 @@ _INC_DIR = _REPO_ROOT / "include"
 _BUILD_DIR = _REPO_ROOT / "build"
 
 SUPPORTED_NATIVE_GEMM_TYPES = frozenset(
-    {GGML_TYPE_Q4_K, GGML_TYPE_Q6_K, GGML_TYPE_Q8_0, GGML_TYPE_F32}
+    {GGML_TYPE_Q4_K, GGML_TYPE_Q6_K, GGML_TYPE_Q8_0, GGML_TYPE_Q2_0, GGML_TYPE_Q5_0, GGML_TYPE_F32}
 )
 
 
@@ -232,8 +234,12 @@ class NativeGemmBackend:
             (GGML_TYPE_Q6_K, "qerlio_gemm_q6_k_f32"),
             (GGML_TYPE_Q8_0, "qerlio_gemm_q8_0_f32"),
             (GGML_TYPE_F32, "qerlio_gemm_f32"),
+            (GGML_TYPE_Q2_0, "qerlio_gemm_q2_0_f32"),
+            (GGML_TYPE_Q5_0, "qerlio_gemm_q5_0_f32"),
         ):
-            fn = getattr(self._lib, sym_name)
+            fn = getattr(self._lib, sym_name, None)
+            if fn is None:  # an older prebuilt library without this kernel: NumPy path for that type
+                continue
             fn.restype = ctypes.c_int
             fn.argtypes = argtypes
             self._kernels[ggml_type] = fn
