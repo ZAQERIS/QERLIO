@@ -187,6 +187,19 @@ python tools/qerlio_cli.py server --port 8787
 * **Architectures Endpoints:** `GET http://localhost:8787/v1/architectures` (optional `?status=tested|experimental`) & `/v1/architectures/{id}`
 * **Agent Endpoints:** `POST http://localhost:8787/v1/agents/execute` & `POST http://localhost:8787/v1/agents/run`
 
+### Securing the gateway
+
+By default the server binds to `127.0.0.1` and accepts browser requests only from loopback origins (`localhost`, `127.0.0.1`, `[::1]` on any port). Set `QERLIO_API_KEY` to require a key:
+
+```bash
+QERLIO_API_KEY="choose-a-long-random-value" python tools/qerlio_cli.py server --port 8787
+curl -s http://127.0.0.1:8787/v1/models -H "Authorization: Bearer $QERLIO_API_KEY"
+curl -s http://127.0.0.1:8787/v1/models -H "x-api-key: $QERLIO_API_KEY"   # Anthropic-style clients
+```
+
+* With a key set, every route needs it (as `Authorization: Bearer <key>` or `x-api-key: <key>`), including the Ollama `/api/*` routes, `/v1/architectures`, `/v1/telemetry/hud`, and the dashboard. The only exception is the liveness probe `/health` (also `/healthz`, `/v1/health`), which returns just `{"status": "healthy"}` to callers without the key.
+* To let a web app on another origin call the gateway, list it in `QERLIO_CORS_ORIGINS` (comma-separated, for example `https://app.example.com`). `*` is ignored. Credentialed (cookie) CORS is never enabled.
+
 ---
 
 ## Automated Verification Suite

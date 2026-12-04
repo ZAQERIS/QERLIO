@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [Unreleased]
+
+### Security
+- **Gateway authentication (`server/local_api/server.py`, `tests/test_local_api_security.py`):** With `QERLIO_API_KEY` set, a request with no `Authorization` header was accepted. Authentication is now enforced by a default-deny middleware on every route (Ollama `/api/*`, `/v1/architectures*`, `/v1/telemetry/hud`, the dashboard, and unknown paths included), accepts `Authorization: Bearer <key>` or `x-api-key: <key>`, and compares keys in constant time. The only unauthenticated routes are the liveness probes `/health`, `/healthz`, and `/v1/health`, which return only `{"status": "healthy"}` without the key.
+- **CORS:** Replaced `allow_origins=["*"]` with `allow_credentials=True` (which reflected any origin) with loopback-only origins (`localhost`, `127.0.0.1`, `[::1]`, any port) plus an explicit `QERLIO_CORS_ORIGINS` allowlist. `*` is ignored and credentialed CORS is disabled.
+
+---
+
 ## [0.3.1] - 2026-11-24
 
 ### Changed

@@ -16,5 +16,5 @@ When QERLIO operates in developer or desktop server mode, it provides an HTTP/RE
 - **Positive:** Protects the user from browser-based drive-by attacks and unauthorized local network access.
 - **Negative:** Local developer scripts must read and pass the local authentication token.
 
-## Implementation Status (v0.3.1)
-`server/local_api/server.py` defaults `start_server(host="127.0.0.1")` and supports optional bearer authentication via `QERLIO_API_KEY`. Automatic ephemeral token generation on startup and strict CORS origin allowlisting remain target hardening items not yet enforced by default.
+## Implementation Status (Unreleased)
+`server/local_api/server.py` defaults `start_server(host="127.0.0.1")`. When `QERLIO_API_KEY` is set, a default-deny middleware requires the key (`Authorization: Bearer` or `x-api-key`, constant-time comparison) on every route except the `/health`, `/healthz`, and `/v1/health` liveness probes, which return only `{"status": "healthy"}` without the key. CORS allows loopback origins plus the `QERLIO_CORS_ORIGINS` allowlist, with no credentialed CORS. Automatic ephemeral token generation on startup and `Host` header validation remain target hardening items not yet enforced by default; with no key set the gateway is open to local processes.
