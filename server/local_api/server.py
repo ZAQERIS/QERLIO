@@ -1,3 +1,4 @@
+import hmac
 import os
 import sys
 import time
@@ -5,7 +6,7 @@ import json
 import uuid
 import psutil
 from typing import List, Optional, Dict, Any, Union
-from fastapi import FastAPI, HTTPException, Header, Depends, status, Request
+from fastapi import FastAPI, HTTPException, status, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import StreamingResponse, JSONResponse, HTMLResponse
 from pydantic import BaseModel, Field
@@ -26,17 +27,77 @@ app = FastAPI(
     version="0.3.1"
 )
 
-app.add_middleware(
-    CORSMiddleware,
-    allow_origins=["*"],
-    allow_credentials=True,
-    allow_methods=["*"],
-    allow_headers=["*"],
-)
+SERVER_API_KEY = os.environ.get("QERLIO_API_KEY", "")
+
+# The liveness probe and the static dashboard HTML may be called without the API key
+# (see `require_api_key`). Dashboard API calls still need the key; the page itself
+# collects it and sends it as a Bearer header.
+UNAUTHENTICATED_PATHS = frozenset({"/health", "/healthz", "/v1/health", "/", "/dashboard"})
+
+# Browsers may call the gateway from loopback origins on any port. Any other
+# origin must be listed explicitly in QERLIO_CORS_ORIGINS (comma-separated).
+LOCAL_ORIGIN_REGEX = r"^https?://(localhost|127\.0\.0\.1|\[::1\])(:[0-9]{1,5})?$"
+
+
+def build_cors_options(raw_origins: Optional[str] = None) -> Dict[str, Any]:
+    """CORS settings: loopback origins plus the explicit QERLIO_CORS_ORIGINS allowlist."""
+    if raw_origins is None:
+        raw_origins = os.environ.get("QERLIO_CORS_ORIGINS", "")
+    origins = [o.strip().rstrip("/") for o in raw_origins.split(",") if o.strip()]
+    # A wildcard would re-open the gateway to every website, so it is never honoured.
+    origins = [o for o in origins if o != "*"]
+    return {
+        "allow_origins": origins,
+        "allow_origin_regex": LOCAL_ORIGIN_REGEX,
+        # Authentication uses headers, not cookies, so credentialed CORS is not needed.
+        "allow_credentials": False,
+        "allow_methods": ["*"],
+        "allow_headers": ["*"],
+    }
+
+
+def _presented_keys(request: Request) -> List[str]:
+    keys = []
+    scheme, _, credentials = request.headers.get("authorization", "").partition(" ")
+    if scheme.lower() == "bearer" and credentials.strip():
+        keys.append(credentials.strip())
+    x_api_key = request.headers.get("x-api-key", "").strip()
+    if x_api_key:
+        keys.append(x_api_key)
+    return keys
+
+
+def is_authorized(request: Request) -> bool:
+    """True when no API key is configured or the request presents the right one."""
+    if not SERVER_API_KEY:
+        return True
+    expected = SERVER_API_KEY.encode("utf-8")
+    return any(
+        hmac.compare_digest(key.encode("utf-8"), expected)
+        for key in _presented_keys(request)
+    )
+
+
+@app.middleware("http")
+async def require_api_key(request: Request, call_next):
+    """Default-deny: with QERLIO_API_KEY set, every route needs the key except the liveness probe."""
+    # The static HUD HTML is served without a key so the page can collect one;
+    # every API call it makes still goes through this check.
+    if request.url.path not in UNAUTHENTICATED_PATHS and not is_authorized(request):
+        return JSONResponse(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            content={"detail": "Unauthorized"},
+            headers={"WWW-Authenticate": "Bearer"},
+        )
+    return await call_next(request)
+
+
+# Added after the auth middleware so CORS is outermost: preflights are answered
+# before auth runs and 401 responses still carry CORS headers for allowed origins.
+app.add_middleware(CORSMiddleware, **build_cors_options())
 
 ENGINE = QerlioEngine(max_concurrent_sessions=8)
 ACTIVE_MODELS: Dict[str, Union[SeedOssEngine, Qwen35Engine]] = {}
-SERVER_API_KEY = os.environ.get("QERLIO_API_KEY", "")
 ARCH_CATALOG = ArchitectureCatalog()
 TOOL_REGISTRY = ToolRegistry()
 AGENT_RUNTIME = AgentRuntime(tool_registry=TOOL_REGISTRY)
@@ -142,24 +203,13 @@ class ModelLoadRequest(BaseModel):
     preload_weights: Optional[bool] = True
 
 
-def verify_token(authorization: Optional[str] = Header(None)):
-    if not SERVER_API_KEY:
-        return True
-    if not authorization:
-        return True
-    token = authorization.replace("Bearer ", "").strip()
-    if token != SERVER_API_KEY:
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Unauthorized"
-        )
-    return True
-
-
 @app.get("/health")
 @app.get("/v1/health")
 @app.get("/healthz")
-def get_health():
+def get_health(request: Request):
+    if not is_authorized(request):
+        # Liveness only: no model, catalog or host details for callers without the key.
+        return {"status": "healthy"}
     expose_host = os.environ.get("QERLIO_EXPOSE_HOST_METRICS") == "1"
     ram = psutil.virtual_memory() if expose_host else None
     loaded_ids = [k for k in ACTIVE_MODELS.keys() if k != "default"]
@@ -180,7 +230,7 @@ def get_health():
 
 
 @app.post("/v1/models/load")
-def api_load_model(req: ModelLoadRequest, _: bool = Depends(verify_token)):
+def api_load_model(req: ModelLoadRequest):
     try:
         target_id = req.model_id or "loaded-local-gguf"
         eng = load_native_model(
@@ -203,7 +253,7 @@ def api_load_model(req: ModelLoadRequest, _: bool = Depends(verify_token)):
 
 
 @app.post("/v1/models/unload")
-def api_unload_models(_: bool = Depends(verify_token)):
+def api_unload_models():
     unload_native_models()
     return {"status": "unloaded", "simulated": True}
 
@@ -245,7 +295,7 @@ def get_telemetry_hud():
 
 
 @app.get("/v1/models")
-def list_openai_models(_: bool = Depends(verify_token)):
+def list_openai_models():
     loaded_ids = [k for k in ACTIVE_MODELS.keys() if k != "default"]
     now = int(time.time())
     data = [
@@ -297,13 +347,13 @@ def get_architecture(arch_id: str):
 
 
 @app.post("/v1/agents/execute")
-def agent_execute_tool(req: AgentExecuteRequest, _: bool = Depends(verify_token)):
+def agent_execute_tool(req: AgentExecuteRequest):
     res = TOOL_REGISTRY.execute(req.tool, req.arguments)
     return res
 
 
 @app.post("/v1/agents/run")
-def agent_run_step(req: AgentRunRequest, _: bool = Depends(verify_token)):
+def agent_run_step(req: AgentRunRequest):
     simulated_step = f'<think>\nDeliberating prompt: {req.prompt}\n</think>\n<tool_call>\n{{"name": "calculator", "arguments": {{"expression": "100 / 4"}}}}\n</tool_call>'
     step_res = AGENT_RUNTIME.run_step(simulated_step)
     return {
@@ -315,7 +365,7 @@ def agent_run_step(req: AgentRunRequest, _: bool = Depends(verify_token)):
 
 
 @app.post("/v1/chat/completions")
-def openai_chat_completions(req: OpenAIChatRequest, _: bool = Depends(verify_token)):
+def openai_chat_completions(req: OpenAIChatRequest):
     if not req.messages:
         raise HTTPException(status_code=400, detail="Messages list cannot be empty")
 
@@ -515,7 +565,7 @@ def openai_chat_completions(req: OpenAIChatRequest, _: bool = Depends(verify_tok
 
 
 @app.post("/v1/messages")
-def anthropic_messages(req: AnthropicRequest, _: bool = Depends(verify_token)):
+def anthropic_messages(req: AnthropicRequest):
     if not req.messages:
         raise HTTPException(status_code=400, detail="Messages cannot be empty")
 

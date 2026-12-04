@@ -317,6 +317,76 @@
             color: #fff;
             border-color: var(--accent-blue);
         }
+
+        .auth-bar {
+            display: flex;
+            align-items: center;
+            gap: 8px;
+            flex-wrap: wrap;
+        }
+
+        .auth-bar input[type="password"] {
+            width: 220px;
+            background: #090d16;
+            border: 1px solid var(--border);
+            border-radius: 4px;
+            color: var(--text-primary);
+            padding: 6px 10px;
+            font-family: var(--font-mono);
+            font-size: 12px;
+        }
+
+        .auth-bar input[type="password"]:focus {
+            outline: none;
+            border-color: var(--accent-blue);
+        }
+
+        .auth-bar button {
+            padding: 6px 12px;
+            font-size: 12px;
+        }
+
+        .auth-bar .btn-clear {
+            background: transparent;
+            color: var(--text-secondary);
+            border: 1px solid var(--border-highlight);
+        }
+
+        .auth-bar .btn-clear:hover {
+            background: #1e293b;
+            color: var(--text-primary);
+        }
+
+        .status-pill.auth-needed,
+        .status-pill.auth-denied {
+            background: rgba(239, 68, 68, 0.1);
+            color: #f87171;
+            border-color: rgba(239, 68, 68, 0.35);
+        }
+
+        .status-pill.auth-needed .status-dot,
+        .status-pill.auth-denied .status-dot {
+            background: #ef4444;
+            animation: none;
+        }
+
+        .auth-banner {
+            display: none;
+            background: rgba(239, 68, 68, 0.08);
+            border: 1px solid rgba(239, 68, 68, 0.35);
+            color: #fca5a5;
+            border-radius: 8px;
+            padding: 12px 16px;
+            font-size: 13px;
+        }
+
+        .auth-banner.visible { display: block; }
+
+        .auth-hint {
+            font-family: var(--font-mono);
+            font-size: 11px;
+            color: var(--text-muted);
+        }
     </style>
 </head>
 <body>
@@ -326,10 +396,15 @@
                 <span class="logo-badge">QERLIO RUNTIME v0.3.1</span>
                 <span class="status-pill"><span class="status-dot"></span> OPERATIONAL</span>
             </div>
-            <div class="meta-specs">
-                <span>Local-first runtime · 127.0.0.1</span>
+            <div class="auth-bar">
+                <span class="auth-hint">API key</span>
+                <input type="password" id="api-key-input" name="api-key" autocomplete="off" placeholder="QERLIO_API_KEY (optional if unset)" />
+                <button type="button" id="btn-save-key" onclick="saveApiKey()">Use key</button>
+                <button type="button" id="btn-clear-key" class="btn-clear" onclick="clearApiKey()">Clear</button>
+                <span class="meta-specs">Local-first runtime · 127.0.0.1</span>
             </div>
         </header>
+        <div id="auth-banner" class="auth-banner" role="alert"></div>
 
         <section class="metrics-grid">
             <div class="card">
@@ -447,10 +522,101 @@
     </div>
 
     <script>
+        const API_KEY_STORAGE = "qerlio.apiKey";
+
         let currentProtocol = 'openai';
         let currentFamilyFilter = 'ALL';
         let abortController = null;
         let ALL_ARCHITECTURES = [];
+
+        function getStoredApiKey() {
+            try {
+                return sessionStorage.getItem(API_KEY_STORAGE) || "";
+            } catch (e) {
+                return "";
+            }
+        }
+
+        function setStoredApiKey(value) {
+            try {
+                if (value) sessionStorage.setItem(API_KEY_STORAGE, value);
+                else sessionStorage.removeItem(API_KEY_STORAGE);
+            } catch (e) { /* private mode may block storage */ }
+        }
+
+        function authHeaders(extra) {
+            const headers = Object.assign({}, extra || {});
+            const key = getStoredApiKey();
+            if (key) headers["Authorization"] = "Bearer " + key;
+            return headers;
+        }
+
+        async function apiFetch(url, options) {
+            options = options || {};
+            const response = await fetch(url, Object.assign({}, options, {
+                headers: authHeaders(options.headers)
+            }));
+            if (response.status === 401) {
+                showAuthRequired(true);
+            }
+            return response;
+        }
+
+        function showAuthRequired(denied) {
+            const pill = document.querySelector(".status-pill");
+            const banner = document.getElementById("auth-banner");
+            if (pill) {
+                pill.classList.remove("auth-needed", "auth-denied");
+                pill.classList.add(denied ? "auth-denied" : "auth-needed");
+                const label = denied
+                    ? "UNAUTHORIZED — enter a valid API key"
+                    : "API KEY REQUIRED";
+                pill.innerHTML = '<span class="status-dot"></span> ' + label;
+            }
+            if (banner) {
+                banner.classList.add("visible");
+                banner.textContent = denied
+                    ? "The gateway rejected the request (401). Enter the QERLIO_API_KEY value and click Use key. The key is kept in this tab only (sessionStorage) and is sent as an Authorization: Bearer header."
+                    : "This gateway requires an API key. Enter the QERLIO_API_KEY value and click Use key. The key is kept in this tab only (sessionStorage) and is sent as an Authorization: Bearer header.";
+            }
+        }
+
+        function hideAuthRequired() {
+            const pill = document.querySelector(".status-pill");
+            const banner = document.getElementById("auth-banner");
+            if (pill) {
+                pill.classList.remove("auth-needed", "auth-denied");
+                pill.innerHTML = '<span class="status-dot"></span> OPERATIONAL';
+            }
+            if (banner) {
+                banner.classList.remove("visible");
+                banner.textContent = "";
+            }
+        }
+
+        function saveApiKey() {
+            const input = document.getElementById("api-key-input");
+            const value = (input && input.value || "").trim();
+            setStoredApiKey(value);
+            if (input) input.value = value;
+            hideAuthRequired();
+            loadArchitectures();
+            loadTelemetry();
+        }
+
+        function clearApiKey() {
+            setStoredApiKey("");
+            const input = document.getElementById("api-key-input");
+            if (input) input.value = "";
+            hideAuthRequired();
+            loadArchitectures();
+            loadTelemetry();
+        }
+
+        function restoreApiKeyInput() {
+            const input = document.getElementById("api-key-input");
+            if (input) input.value = getStoredApiKey();
+        }
 
         const QUANT_CATALOG = [
             { name: "F16", family: "Standard", tag: "tag-k", bpw: 16.0, size: "14.0 GB", ratio: "1.0x" },
@@ -483,7 +649,17 @@
 
         async function loadArchitectures() {
             try {
-                const res = await fetch('/v1/architectures');
+                const res = await apiFetch('/v1/architectures');
+                if (res.status === 401) {
+                    ALL_ARCHITECTURES = [];
+                    document.getElementById('val-arch').textContent = "—";
+                    document.getElementById('val-arch-tiers').textContent = "Sign in with the API key to load the catalog";
+                    document.getElementById('arch-tier-summary').textContent = "API key required";
+                    document.getElementById('chip-all').textContent = "ALL";
+                    document.getElementById('arch-table-body').innerHTML =
+                        `<tr><td colspan="8" style="text-align: center; color: var(--text-muted); padding: 20px;">API key required to load the architecture catalog</td></tr>`;
+                    return;
+                }
                 const data = await res.json();
                 ALL_ARCHITECTURES = data.data || [];
                 const total = data.global_supported_count ?? ALL_ARCHITECTURES.length;
@@ -578,11 +754,15 @@
                 url = '/v1/agents/run';
                 payload = { prompt: prompt, model: "qerlio-unloaded-stub" };
                 try {
-                    const response = await fetch(url, {
+                    const response = await apiFetch(url, {
                         method: 'POST',
                         headers: { 'Content-Type': 'application/json' },
                         body: JSON.stringify(payload)
                     });
+                    if (response.status === 401) {
+                        output.textContent = "[Unauthorized] Enter a valid API key and click Use key, then retry.";
+                        return;
+                    }
                     const resJson = await response.json();
                     output.textContent = JSON.stringify(resJson, null, 2);
                 } catch (err) {
@@ -595,12 +775,16 @@
             }
 
             try {
-                const response = await fetch(url, {
+                const response = await apiFetch(url, {
                     method: 'POST',
                     headers: { 'Content-Type': 'application/json' },
                     body: JSON.stringify(payload),
                     signal: abortController.signal
                 });
+                if (response.status === 401) {
+                    output.textContent = "[Unauthorized] Enter a valid API key and click Use key, then retry.";
+                    return;
+                }
 
                 const reader = response.body.getReader();
                 const decoder = new TextDecoder();
@@ -633,7 +817,8 @@
         async function loadTelemetry() {
             // Only show numbers the runtime actually measured; otherwise keep the "no live measurement" label.
             try {
-                const res = await fetch('/v1/telemetry/hud');
+                const res = await apiFetch('/v1/telemetry/hud');
+                if (res.status === 401) return;
                 const t = await res.json();
                 const unit = u => `<span style="font-size: 14px; font-weight: normal; color: var(--text-muted);">${u}</span>`;
                 if (typeof t.throughput_tps === 'number') document.getElementById('val-tps').innerHTML = `${t.throughput_tps.toFixed(1)} ${unit('tok/s')}`;
@@ -644,6 +829,16 @@
             }
         }
 
+        restoreApiKeyInput();
+        const keyInput = document.getElementById("api-key-input");
+        if (keyInput) {
+            keyInput.addEventListener("keydown", (ev) => {
+                if (ev.key === "Enter") {
+                    ev.preventDefault();
+                    saveApiKey();
+                }
+            });
+        }
         populateQuantTable();
         loadArchitectures();
         loadTelemetry();
