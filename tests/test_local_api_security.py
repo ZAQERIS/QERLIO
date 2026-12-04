@@ -127,11 +127,20 @@ def test_key_comparison_is_constant_time(keyed, monkeypatch):
     assert calls and calls[0][1] == KEY.encode()
 
 
-@pytest.mark.parametrize("path", sorted(gateway.UNAUTHENTICATED_PATHS))
-def test_health_is_the_only_unauthenticated_route_and_is_minimal(keyed, path):
+HEALTH_PATHS = ("/health", "/healthz", "/v1/health")
+DASHBOARD_PATHS = ("/", "/dashboard")
+
+
+@pytest.mark.parametrize("path", HEALTH_PATHS)
+def test_health_is_minimal_without_the_key(keyed, path):
     res = keyed.get(path)
     assert res.status_code == 200
     assert res.json() == {"status": "healthy"}
+    assert path in gateway.UNAUTHENTICATED_PATHS
+
+
+def test_unauthenticated_paths_are_only_health_and_the_dashboard_shell():
+    assert gateway.UNAUTHENTICATED_PATHS == frozenset(HEALTH_PATHS + DASHBOARD_PATHS)
 
 
 def test_health_gives_full_details_with_the_key(keyed):
@@ -221,3 +230,39 @@ def test_cors_allowlist_origin_is_allowed_and_others_are_not():
     assert ok.headers["access-control-allow-origin"] == "https://app.example.com"
     assert "access-control-allow-credentials" not in ok.headers
     assert "access-control-allow-origin" not in c.get("/ping", headers={"Origin": EVIL}).headers
+
+
+@pytest.mark.parametrize("path", DASHBOARD_PATHS)
+def test_dashboard_html_is_served_without_a_key(keyed, path):
+    res = keyed.get(path)
+    assert res.status_code == 200
+    assert "text/html" in res.headers.get("content-type", "")
+    html = res.text
+    assert 'id="api-key-input"' in html
+    assert "sessionStorage" in html
+    assert "Authorization" in html and "Bearer" in html
+    assert "qerlio.apiKey" in html
+
+
+def test_dashboard_html_contains_auth_helpers_and_no_bare_api_fetches(keyed):
+    html = keyed.get("/dashboard").text
+    # Every API call from the page must go through apiFetch so the Bearer header is attached.
+    assert "async function apiFetch(" in html
+    assert "function saveApiKey(" in html
+    assert "function clearApiKey(" in html
+    assert 'id="auth-banner"' in html
+    assert "UNAUTHORIZED" in html
+    # The only raw fetch() is the one inside apiFetch itself.
+    assert html.count("await fetch(") == 1
+    assert html.count("await apiFetch(") >= 4
+    # The key must not be written to durable storage.
+    assert "localStorage" not in html
+
+
+def test_dashboard_api_routes_still_need_the_key(keyed):
+    assert keyed.get("/v1/architectures").status_code == 401
+    assert keyed.get("/v1/telemetry/hud").status_code == 401
+    assert keyed.post("/v1/agents/run", json={"prompt": "hi"}).status_code == 401
+    headers = {"Authorization": f"Bearer {KEY}"}
+    assert keyed.get("/v1/architectures", headers=headers).status_code == 200
+    assert keyed.get("/v1/telemetry/hud", headers=headers).status_code == 200

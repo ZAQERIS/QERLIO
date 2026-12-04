@@ -29,8 +29,10 @@ app = FastAPI(
 
 SERVER_API_KEY = os.environ.get("QERLIO_API_KEY", "")
 
-# Only the liveness probe may be called without the API key (see `require_api_key`).
-UNAUTHENTICATED_PATHS = frozenset({"/health", "/healthz", "/v1/health"})
+# The liveness probe and the static dashboard HTML may be called without the API key
+# (see `require_api_key`). Dashboard API calls still need the key; the page itself
+# collects it and sends it as a Bearer header.
+UNAUTHENTICATED_PATHS = frozenset({"/health", "/healthz", "/v1/health", "/", "/dashboard"})
 
 # Browsers may call the gateway from loopback origins on any port. Any other
 # origin must be listed explicitly in QERLIO_CORS_ORIGINS (comma-separated).
@@ -79,6 +81,8 @@ def is_authorized(request: Request) -> bool:
 @app.middleware("http")
 async def require_api_key(request: Request, call_next):
     """Default-deny: with QERLIO_API_KEY set, every route needs the key except the liveness probe."""
+    # The static HUD HTML is served without a key so the page can collect one;
+    # every API call it makes still goes through this check.
     if request.url.path not in UNAUTHENTICATED_PATHS and not is_authorized(request):
         return JSONResponse(
             status_code=status.HTTP_401_UNAUTHORIZED,

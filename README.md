@@ -197,7 +197,7 @@ curl -s http://127.0.0.1:8787/v1/models -H "Authorization: Bearer $QERLIO_API_KE
 curl -s http://127.0.0.1:8787/v1/models -H "x-api-key: $QERLIO_API_KEY"   # Anthropic-style clients
 ```
 
-* With a key set, every route needs it (as `Authorization: Bearer <key>` or `x-api-key: <key>`), including the Ollama `/api/*` routes, `/v1/architectures`, `/v1/telemetry/hud`, and the dashboard. The only exception is the liveness probe `/health` (also `/healthz`, `/v1/health`), which returns just `{"status": "healthy"}` to callers without the key.
+* With a key set, every API route needs it (as `Authorization: Bearer <key>` or `x-api-key: <key>`), including the Ollama `/api/*` routes, `/v1/architectures`, and `/v1/telemetry/hud`. The liveness probe `/health` (also `/healthz`, `/v1/health`) returns just `{"status": "healthy"}` to callers without the key. The dashboard HTML at `/` and `/dashboard` is served without a key so you can enter one in the page; the page keeps it in `sessionStorage` for the tab and sends it as `Authorization: Bearer` on every request it makes.
 * To let a web app on another origin call the gateway, list it in `QERLIO_CORS_ORIGINS` (comma-separated, for example `https://app.example.com`). `*` is ignored. Credentialed (cookie) CORS is never enabled.
 
 ---
