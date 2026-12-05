@@ -562,6 +562,108 @@ QERLIO_GEMM_API int qerlio_gemm_q8_0_f32(
 }
 
 /* ------------------------------------------------------------------------- */
+/* Q5_0 GEMM kernel (22 bytes per 32 weights)                                */
+/* ------------------------------------------------------------------------- */
+
+QERLIO_GEMM_API int qerlio_gemm_q5_0_f32(
+    const float* x,
+    const uint8_t* w_rows,
+    float* y,
+    int64_t m,
+    int64_t n,
+    int64_t k,
+    int64_t row_start,
+    int64_t row_end
+) {
+    const int rc = validate_gemm_args(x, w_rows, y, m, n, k, row_start, row_end, 32);
+    if (rc != 0) {
+        return rc;
+    }
+    const int64_t n_groups = k / 32;
+    const int64_t row_bytes = n_groups * 22;
+    const int64_t local_rows = row_end - row_start;
+
+    for (int64_t lr = 0; lr < local_rows; ++lr) {
+        const uint8_t* w_row = w_rows + lr * row_bytes;
+        const int64_t r = row_start + lr;
+        for (int64_t t = 0; t < m; ++t) {
+            const float* xr = x + t * k;
+            float total = 0.0f;
+            for (int64_t g = 0; g < n_groups; ++g) {
+                const uint8_t* grp = w_row + g * 22;
+                const float scale = fp16_to_f32(read_le_u16(grp));
+                const uint32_t high = (uint32_t)grp[2] | ((uint32_t)grp[3] << 8)
+                                    | ((uint32_t)grp[4] << 16) | ((uint32_t)grp[5] << 24);
+                const uint8_t* nib = grp + 6;
+                const float* xg = xr + g * 32;
+                /* element i < 16: low nibble of byte i; element i + 16: high nibble of byte i;
+                   bit i of `high` is the fifth bit of element i; stored value is v - 16. */
+                float acc = 0.0f;
+                for (int i = 0; i < 16; ++i) {
+                    const int lo = (int)(nib[i] & 0x0Fu) | (int)(((high >> i) & 1u) << 4);
+                    const int hi = (int)(nib[i] >> 4) | (int)(((high >> (i + 16)) & 1u) << 4);
+                    acc += (float)(lo - 16) * xg[i] + (float)(hi - 16) * xg[i + 16];
+                }
+                total += scale * acc;
+            }
+            y[t * n + r] = total;
+        }
+    }
+    return 0;
+}
+
+/* ------------------------------------------------------------------------- */
+/* Q2_0 GEMM kernel (18 bytes per 64 weights)                                */
+/* ------------------------------------------------------------------------- */
+
+QERLIO_GEMM_API int qerlio_gemm_q2_0_f32(
+    const float* x,
+    const uint8_t* w_rows,
+    float* y,
+    int64_t m,
+    int64_t n,
+    int64_t k,
+    int64_t row_start,
+    int64_t row_end
+) {
+    const int rc = validate_gemm_args(x, w_rows, y, m, n, k, row_start, row_end, 64);
+    if (rc != 0) {
+        return rc;
+    }
+    const int64_t n_groups = k / 64;
+    const int64_t row_bytes = n_groups * 18;
+    const int64_t local_rows = row_end - row_start;
+
+    for (int64_t lr = 0; lr < local_rows; ++lr) {
+        const uint8_t* w_row = w_rows + lr * row_bytes;
+        const int64_t r = row_start + lr;
+        for (int64_t t = 0; t < m; ++t) {
+            const float* xr = x + t * k;
+            float total = 0.0f;
+            for (int64_t g = 0; g < n_groups; ++g) {
+                const uint8_t* grp = w_row + g * 18;
+                const float scale = fp16_to_f32(read_le_u16(grp));
+                const uint8_t* codes = grp + 2;
+                const float* xg = xr + g * 64;
+                /* sum((c - 1) * x) = sum(c * x) - sum(x) */
+                float weighted = 0.0f;
+                float plain = 0.0f;
+                for (int b = 0; b < 16; ++b) {
+                    const uint8_t byte = codes[b];
+                    const float* xb = xg + 4 * b;
+                    weighted += (float)(byte & 3u) * xb[0] + (float)((byte >> 2) & 3u) * xb[1]
+                              + (float)((byte >> 4) & 3u) * xb[2] + (float)(byte >> 6) * xb[3];
+                    plain += xb[0] + xb[1] + xb[2] + xb[3];
+                }
+                total += scale * (weighted - plain);
+            }
+            y[t * n + r] = total;
+        }
+    }
+    return 0;
+}
+
+/* ------------------------------------------------------------------------- */
 /* F32 GEMM kernel (k float32 elements per row)                              */
 /* ------------------------------------------------------------------------- */
 

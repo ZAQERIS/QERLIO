@@ -1,0 +1,98 @@
+{
+  "family": "qwen2",
+  "rotary": "halves",
+  "qkv": "separate",
+  "mlp": "gated",
+  "activation": "silu",
+  "norm": "rms",
+  "head_norm": false,
+  "qkv_bias": true,
+  "tied_output": false,
+  "tokenizer": "bpe",
+  "chat": "embedded",
+  "freq_factor_tensors": [],
+  "status": "verified",
+  "blockers": [],
+  "evidence": {
+    "models": {
+      "qwen2.5-0.5b-instruct-q4_k_m.gguf": {
+        "passed": true,
+        "checks": [
+          {
+            "rotary": "halves",
+            "decode": {
+              "worst_rel_error_by_type": {
+                "F32": 0.0,
+                "Q4_K": 0.0,
+                "Q5_0": 0.0,
+                "Q6_K": 0.0,
+                "Q8_0": 0.0
+              },
+              "passed": true
+            },
+            "exact": {
+              "prompt_tokens": 23,
+              "top1": "8/8",
+              "logit_max_rel": 0.0,
+              "logit_mean_rel": 0.0,
+              "logit_min_corr": 1.0,
+              "decode_tokens_per_s": 2.08,
+              "near_ties": 0,
+              "passed": true
+            },
+            "quantized": {
+              "tokenizer_match": true,
+              "chat_prompt_tokens_match": true,
+              "prompt_tokens": 23,
+              "top1": "8/8",
+              "logit_max_rel": 0.2256,
+              "logit_mean_rel": 0.04452,
+              "logit_min_corr": 0.999068,
+              "decode_tokens_per_s": 5.39,
+              "passed": true
+            },
+            "passed": true
+          }
+        ]
+      },
+      "DeepSeek-R1-Distill-Qwen-1.5B-Q4_K_M.gguf": {
+        "passed": true,
+        "checks": [
+          {
+            "rotary": "halves",
+            "decode": {
+              "worst_rel_error_by_type": {
+                "F32": 0.0,
+                "Q4_K": 0.0,
+                "Q6_K": 0.0
+              },
+              "passed": true
+            },
+            "exact": {
+              "prompt_tokens": 13,
+              "top1": "8/8",
+              "logit_max_rel": 0.0,
+              "logit_mean_rel": 1e-05,
+              "logit_min_corr": 1.0,
+              "decode_tokens_per_s": 0.72,
+              "near_ties": 0,
+              "passed": true
+            },
+            "quantized": {
+              "tokenizer_match": true,
+              "chat_prompt_tokens_match": true,
+              "prompt_tokens": 13,
+              "top1": "8/8",
+              "logit_max_rel": 0.7057,
+              "logit_mean_rel": 0.10711,
+              "logit_min_corr": 0.994652,
+              "decode_tokens_per_s": 2.83,
+              "passed": true
+            },
+            "passed": true
+          }
+        ]
+      }
+    }
+  }
+}

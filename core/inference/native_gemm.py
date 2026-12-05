@@ -23,6 +23,8 @@ from core.inference.dequant import (
     GGML_TYPE_Q4_K,
     GGML_TYPE_Q6_K,
     GGML_TYPE_Q8_0,
+    GGML_TYPE_Q2_0,
+    GGML_TYPE_Q5_0,
     compute_tensor_bytes,
     get_block_size,
 )
@@ -33,7 +35,7 @@ _INC_DIR = _REPO_ROOT / "include"
 _BUILD_DIR = _REPO_ROOT / "build"
 
 SUPPORTED_NATIVE_GEMM_TYPES = frozenset(
-    {GGML_TYPE_Q4_K, GGML_TYPE_Q6_K, GGML_TYPE_Q8_0, GGML_TYPE_F32}
+    {GGML_TYPE_Q4_K, GGML_TYPE_Q6_K, GGML_TYPE_Q8_0, GGML_TYPE_Q2_0, GGML_TYPE_Q5_0, GGML_TYPE_F32}
 )
 
 
@@ -50,7 +52,9 @@ def _find_llvm_tools_windows() -> Optional[Tuple[Path, Path]]:
     return None
 
 
-def _compile_native_gemm_lib(target_path: Path) -> Optional[Path]:
+def _compile_native_gemm_lib(target_path: Path, variant: str = "native") -> Optional[Path]:
+    """Build the shared library. `variant`: "native" (tuned for this machine, runtime builds),
+    "avx2" (x86-64 with AVX2/FMA/F16C, for prebuilt libraries) or "generic" (no CPU-specific flags)."""
     if not _SRC_PATH.is_file():
         return None
     target_path.parent.mkdir(parents=True, exist_ok=True)
@@ -66,7 +70,8 @@ def _compile_native_gemm_lib(target_path: Path) -> Optional[Path]:
         if tools is None:
             return None
         clang_exe, lld_exe = tools
-        arch_flags = ["-mavx2", "-mfma", "-mf16c"] if machine in ("amd64", "x86_64") else []
+        x86 = machine in ("amd64", "x86_64")
+        arch_flags = ["-mavx2", "-mfma", "-mf16c"] if x86 and variant != "generic" else []
         res_c = subprocess.run(
             [
                 str(clang_exe),
@@ -110,7 +115,13 @@ def _compile_native_gemm_lib(target_path: Path) -> Optional[Path]:
     cc = shutil.which("clang") or shutil.which("gcc") or shutil.which("cc")
     if cc is None:
         return None
-    arch_flags = ["-march=native"] if machine in ("amd64", "x86_64") else []
+    x86 = machine in ("amd64", "x86_64")
+    if variant == "avx2" and x86:
+        arch_flags = ["-mavx2", "-mfma", "-mf16c"]
+    elif variant == "native" and x86:
+        arch_flags = ["-march=native"]
+    else:
+        arch_flags = []
     res = subprocess.run(
         [
             cc,
@@ -128,6 +139,9 @@ def _compile_native_gemm_lib(target_path: Path) -> Optional[Path]:
         capture_output=True,
         text=True,
     )
+    if res.returncode != 0 and variant != "native":
+        tmp_target.unlink(missing_ok=True)
+        return None
     if res.returncode != 0:
         # Retry without -march=native in case the VM/assembler restricts host flags
         res2 = subprocess.run(
@@ -163,12 +177,71 @@ def _try_load_gemm_lib(cand: Path) -> bool:
         return False
 
 
+_PREBUILT_DIR = Path(__file__).resolve().with_name("prebuilt")
+
+
+def _platform_tag() -> Tuple[str, str]:
+    os_tag = {"Windows": "windows", "Darwin": "macos"}.get(platform.system(), "linux")
+    machine = platform.machine().lower()
+    arch = "x86_64" if machine in ("amd64", "x86_64") else "arm64" if machine in ("arm64", "aarch64") else machine
+    return os_tag, arch
+
+
+def _lib_ext() -> str:
+    return {"windows": ".dll", "macos": ".dylib"}.get(_platform_tag()[0], ".so")
+
+
+def prebuilt_name(variant: str) -> str:
+    os_tag, arch = _platform_tag()
+    return f"native_gemm-{os_tag}-{arch}-{variant}{_lib_ext()}"
+
+
+def _cpu_has_avx2() -> bool:
+    """True when the CPU has AVX2, FMA and F16C (what the "avx2" prebuilt library needs)."""
+    if _platform_tag()[1] != "x86_64":
+        return False
+    try:
+        system = platform.system()
+        if system == "Windows":
+            return bool(ctypes.windll.kernel32.IsProcessorFeaturePresent(40))  # type: ignore[attr-defined]
+        if system == "Darwin":
+            out = subprocess.run(
+                ["sysctl", "-n", "machdep.cpu.features", "machdep.cpu.leaf7_features"],
+                capture_output=True, text=True, timeout=5,
+            ).stdout.upper().split()
+            return {"AVX2", "FMA", "F16C"} <= set(out)
+        flags = set()
+        with open("/proc/cpuinfo", encoding="utf-8", errors="replace") as fh:
+            for line in fh:
+                if line.startswith("flags"):
+                    flags = set(line.split(":", 1)[1].split())
+                    break
+        return {"avx2", "fma", "f16c"} <= flags
+    except Exception:
+        return False
+
+
+def _find_prebuilt_library() -> Optional[Path]:
+    """A library built in CI and shipped next to this file (`prebuilt/`), best variant first."""
+    variants = ["avx2", "generic"] if _cpu_has_avx2() else ["generic"]
+    for variant in variants:
+        cand = _PREBUILT_DIR / prebuilt_name(variant)
+        if _try_load_gemm_lib(cand):
+            return cand
+    return None
+
+
 def _discover_or_build_library() -> Optional[Path]:
+    """Order: QERLIO_NATIVE_GEMM_LIB, the prebuilt library, a runtime compile; None means NumPy."""
     env_lib = os.environ.get("QERLIO_NATIVE_GEMM_LIB")
     if env_lib:
         env_path = Path(env_lib)
         if _try_load_gemm_lib(env_path):
             return env_path
+
+    prebuilt = _find_prebuilt_library()
+    if prebuilt is not None:
+        return prebuilt
 
     sys_name = platform.system()
     if sys_name == "Windows":
@@ -232,8 +305,12 @@ class NativeGemmBackend:
             (GGML_TYPE_Q6_K, "qerlio_gemm_q6_k_f32"),
             (GGML_TYPE_Q8_0, "qerlio_gemm_q8_0_f32"),
             (GGML_TYPE_F32, "qerlio_gemm_f32"),
+            (GGML_TYPE_Q2_0, "qerlio_gemm_q2_0_f32"),
+            (GGML_TYPE_Q5_0, "qerlio_gemm_q5_0_f32"),
         ):
-            fn = getattr(self._lib, sym_name)
+            fn = getattr(self._lib, sym_name, None)
+            if fn is None:  # an older prebuilt library without this kernel: NumPy path for that type
+                continue
             fn.restype = ctypes.c_int
             fn.argtypes = argtypes
             self._kernels[ggml_type] = fn

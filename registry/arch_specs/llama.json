@@ -1,0 +1,135 @@
+{
+  "family": "llama",
+  "rotary": "pairs",
+  "qkv": "separate",
+  "mlp": "gated",
+  "activation": "silu",
+  "norm": "rms",
+  "head_norm": false,
+  "qkv_bias": false,
+  "tied_output": true,
+  "tokenizer": "bpe",
+  "chat": "embedded",
+  "freq_factor_tensors": [
+    "rope_freqs.weight"
+  ],
+  "status": "verified",
+  "blockers": [],
+  "evidence": {
+    "models": {
+      "SmolLM2-135M-Instruct-Q8_0.gguf": {
+        "passed": true,
+        "checks": [
+          {
+            "rotary": "pairs",
+            "decode": {
+              "worst_rel_error_by_type": {
+                "F32": 0.0,
+                "Q8_0": 0.0
+              },
+              "passed": true
+            },
+            "exact": {
+              "prompt_tokens": 24,
+              "top1": "8/8",
+              "logit_max_rel": 0.0,
+              "logit_mean_rel": 0.0,
+              "logit_min_corr": 1.0,
+              "decode_tokens_per_s": 3.71,
+              "near_ties": 0,
+              "passed": true
+            },
+            "quantized": {
+              "tokenizer_match": true,
+              "chat_prompt_tokens_match": true,
+              "prompt_tokens": 24,
+              "top1": "8/8",
+              "logit_max_rel": 0.2035,
+              "logit_mean_rel": 0.0547,
+              "logit_min_corr": 0.999245,
+              "decode_tokens_per_s": 44.73,
+              "passed": true
+            },
+            "passed": true
+          }
+        ]
+      },
+      "tinyllama-1.1b-chat-v1.0.Q4_K_M.gguf": {
+        "passed": true,
+        "checks": [
+          {
+            "rotary": "pairs",
+            "decode": {
+              "worst_rel_error_by_type": {
+                "F32": 0.0,
+                "Q4_K": 0.0,
+                "Q6_K": 0.0
+              },
+              "passed": true
+            },
+            "exact": {
+              "prompt_tokens": 36,
+              "top1": "8/8",
+              "logit_max_rel": 0.0,
+              "logit_mean_rel": 0.0,
+              "logit_min_corr": 1.0,
+              "decode_tokens_per_s": 0.98,
+              "near_ties": 0,
+              "passed": true
+            },
+            "quantized": {
+              "tokenizer_match": true,
+              "chat_prompt_tokens_match": true,
+              "prompt_tokens": 36,
+              "top1": "7/8",
+              "logit_max_rel": 0.212,
+              "logit_mean_rel": 0.03561,
+              "logit_min_corr": 0.999059,
+              "decode_tokens_per_s": 4.03,
+              "passed": true
+            },
+            "passed": true
+          }
+        ]
+      },
+      "Llama-3.2-1B-Instruct-Q4_K_M.gguf": {
+        "passed": true,
+        "checks": [
+          {
+            "rotary": "pairs",
+            "decode": {
+              "worst_rel_error_by_type": {
+                "F32": 0.0,
+                "Q4_K": 0.0,
+                "Q6_K": 0.0
+              },
+              "passed": true
+            },
+            "exact": {
+              "prompt_tokens": 44,
+              "top1": "8/8",
+              "logit_max_rel": 0.0,
+              "logit_mean_rel": 0.0,
+              "logit_min_corr": 1.0,
+              "decode_tokens_per_s": 0.82,
+              "near_ties": 0,
+              "passed": true
+            },
+            "quantized": {
+              "tokenizer_match": true,
+              "chat_prompt_tokens_match": true,
+              "prompt_tokens": 44,
+              "top1": "8/8",
+              "logit_max_rel": 0.5662,
+              "logit_mean_rel": 0.17057,
+              "logit_min_corr": 0.997867,
+              "decode_tokens_per_s": 4.05,
+              "passed": true
+            },
+            "passed": true
+          }
+        ]
+      }
+    }
+  }
+}

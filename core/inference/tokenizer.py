@@ -106,6 +106,54 @@ _GPT2_PATTERN: re.Pattern[str] = re.compile(
 )
 
 
+def _contraction_led_pattern(digit_run: str) -> re.Pattern[str]:
+    """Split rule used by the Qwen2/Qwen3 and Llama-3 BPE vocabularies.
+
+    Alternatives, in order: case-insensitive English contractions; a letter run optionally led by
+    one non-letter/non-digit (not a newline); digits (`digit_run` sets how many per piece); an
+    optional space plus a punctuation run that also absorbs trailing newlines; newline runs with
+    leading blanks; trailing whitespace; any other whitespace.
+    """
+    letters = _UNICODE_L_RANGES
+    digits = _UNICODE_N_RANGES
+    return re.compile(
+        r"(?i:'s|'t|'re|'ve|'m|'ll|'d)"
+        rf"|[^\r\n{letters}{digits}]?[{letters}]+"
+        rf"|[{digits}]{digit_run}"
+        rf"| ?[^\s{letters}{digits}]+[\r\n]*"
+        r"|\s*[\r\n]+"
+        r"|\s+(?!\S)"
+        r"|\s+"
+    )
+
+
+_QWEN_SPLIT = _contraction_led_pattern("")
+_LLAMA3_SPLIT = _contraction_led_pattern("{1,3}")
+
+# Byte-level GPT-2 rule with every digit isolated (SmolLM-style vocabularies).
+_GPT2_SINGLE_DIGIT_SPLIT: re.Pattern[str] = re.compile(
+    r"'s|'t|'re|'ve|'m|'ll|'d|"
+    rf" ?[{_UNICODE_L_RANGES}]+|"
+    rf"[{_UNICODE_N_RANGES}]|"
+    rf" ?[^\s{_UNICODE_L_RANGES}{_UNICODE_N_RANGES}]+|"
+    r"\s+(?!\S)|"
+    r"\s+"
+)
+
+# `tokenizer.ggml.pre` value -> split rule. Unknown values fall back to the GPT-2 rule.
+_SPLIT_RULES: Dict[str, re.Pattern[str]] = {
+    "seed-coder": _SEED_CODER_PATTERN,
+    "seed_oss": _SEED_CODER_PATTERN,
+    "qwen35": _SEED_CODER_PATTERN,
+    "qwen2": _QWEN_SPLIT,
+    "qwen3": _QWEN_SPLIT,
+    "deepseek-r1-qwen": _QWEN_SPLIT,
+    "llama3": _LLAMA3_SPLIT,
+    "llama-bpe": _LLAMA3_SPLIT,
+    "smollm": _GPT2_SINGLE_DIGIT_SPLIT,
+}
+
+
 def _read_gguf_string(f: BinaryIO) -> str:
     raw_len = f.read(8)
     if len(raw_len) < 8:
@@ -249,10 +297,7 @@ class GGUFTokenizer:
         else:
             self._special_regex = None
 
-        if self.pre_type in ("seed-coder", "seed_oss", "llama3", "qwen2", "qwen3", "qwen35"):
-            self._pre_pattern: re.Pattern[str] = _SEED_CODER_PATTERN
-        else:
-            self._pre_pattern = _GPT2_PATTERN
+        self._pre_pattern: re.Pattern[str] = _SPLIT_RULES.get(self.pre_type, _GPT2_PATTERN)
 
         self._bpe_cache: Dict[str, List[int]] = {}
 

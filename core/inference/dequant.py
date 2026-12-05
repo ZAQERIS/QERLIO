@@ -41,6 +41,14 @@ GGML_TYPE_I64 = 27
 GGML_TYPE_F64 = 28
 GGML_TYPE_IQ1_M = 29
 GGML_TYPE_BF16 = 30
+# IDs 31-33 and 36-38 are retired upstream (never valid in GGUF files).
+GGML_TYPE_TQ1_0 = 34
+GGML_TYPE_TQ2_0 = 35
+GGML_TYPE_MXFP4 = 39
+GGML_TYPE_NVFP4 = 40
+GGML_TYPE_Q1_0 = 41
+GGML_TYPE_Q2_0 = 42
+GGML_TYPE_F8_E4M3 = 43
 
 KVALUES_IQ4NL: Tuple[int, ...] = (
     -127, -104, -83, -65, -49, -35, -22, -10,
@@ -151,6 +159,13 @@ GGML_TYPE_NAMES: Dict[int, str] = {
     GGML_TYPE_F64: "F64",
     GGML_TYPE_IQ1_M: "IQ1_M",
     GGML_TYPE_BF16: "BF16",
+    GGML_TYPE_TQ1_0: "TQ1_0",
+    GGML_TYPE_TQ2_0: "TQ2_0",
+    GGML_TYPE_MXFP4: "MXFP4",
+    GGML_TYPE_NVFP4: "NVFP4",
+    GGML_TYPE_Q1_0: "Q1_0",
+    GGML_TYPE_Q2_0: "Q2_0",
+    GGML_TYPE_F8_E4M3: "F8_E4M3",
 }
 
 # Mapping: type_id -> (block_size_elements, block_size_bytes)
@@ -184,7 +199,56 @@ GGML_TYPE_INFO: Dict[int, Tuple[int, int]] = {
     GGML_TYPE_F64: (1, 8),
     GGML_TYPE_IQ1_M: (256, 56),
     GGML_TYPE_BF16: (1, 2),
+    GGML_TYPE_TQ1_0: (256, 54),
+    GGML_TYPE_TQ2_0: (256, 66),
+    GGML_TYPE_MXFP4: (32, 17),
+    GGML_TYPE_NVFP4: (64, 36),
+    GGML_TYPE_Q1_0: (128, 18),
+    GGML_TYPE_Q2_0: (64, 18),
+    GGML_TYPE_F8_E4M3: (1, 1),
 }
+
+# Types `dequantize_bytes` can decode. A file may legally contain any type in GGML_TYPE_NAMES;
+# a model whose weights use one outside this set is rejected up front with
+# `UnsupportedQuantizationError` instead of failing half-way through a load.
+DECODABLE_TYPES = frozenset(
+    {
+        GGML_TYPE_F32, GGML_TYPE_F16, GGML_TYPE_BF16,
+        GGML_TYPE_Q4_0, GGML_TYPE_Q4_1, GGML_TYPE_Q5_0, GGML_TYPE_Q5_1, GGML_TYPE_Q8_0,
+        GGML_TYPE_Q2_K, GGML_TYPE_Q3_K, GGML_TYPE_Q4_K, GGML_TYPE_Q5_K, GGML_TYPE_Q6_K,
+        GGML_TYPE_IQ4_NL, GGML_TYPE_IQ3_S, GGML_TYPE_IQ4_XS,
+        GGML_TYPE_Q1_0, GGML_TYPE_Q2_0,
+    }
+)
+
+
+class UnsupportedQuantizationError(ValueError):
+    """A model's weights use a GGML type this runtime cannot decode yet."""
+
+
+class TemporarilyUnsupportedError(ValueError):
+    """A family/quantization pair that is switched off until it has been verified."""
+
+
+# (architecture, GGML type id) pairs that are blocked for now.
+TEMPORARILY_BLOCKED = {("qwen35", GGML_TYPE_Q2_0): ("Qwen3.5", "Q2_0")}
+
+
+def ensure_combination_allowed(arch, type_ids) -> None:
+    """Raise `TemporarilyUnsupportedError` for a blocked family + quantization pair."""
+    present = set(int(x) for x in type_ids)
+    for (a, t), (family, quant) in TEMPORARILY_BLOCKED.items():
+        if arch == a and t in present:
+            raise TemporarilyUnsupportedError(f"Temporarily unsupported: {family} with {quant}.")
+
+
+def ensure_decodable(type_ids) -> None:
+    """Raise `UnsupportedQuantizationError` naming the first type that cannot be decoded."""
+    for t in sorted(set(int(x) for x in type_ids)):
+        if t not in DECODABLE_TYPES:
+            raise UnsupportedQuantizationError(
+                f"Unsupported quantization: {GGML_TYPE_NAMES.get(t, f'type {t}')}."
+            )
 
 
 def get_block_size(ggml_type: int) -> int:
@@ -881,5 +945,21 @@ def dequantize_bytes(
             chunks.append(dl * _KVALUES_IQ4NL_NP[(qs_ib >> 4) & 0x0F])
         out = np.concatenate(chunks, axis=1)
         return out.reshape(num_elements)
+
+    if ggml_type == GGML_TYPE_Q2_0:
+        # 18-byte block = fp16 scale + 16 bytes holding 64 two-bit codes, low bits first.
+        # Code c in {0,1,2,3} stands for the integer c - 1 in {-1, 0, 1, 2}.
+        scale = buf[:, 0:2].copy().view("<f2").astype(np.float32)
+        packed = buf[:, 2:18]
+        shifts = np.array([0, 2, 4, 6], dtype=np.uint8)
+        codes = (packed[:, :, None] >> shifts) & np.uint8(3)
+        levels = codes.reshape(n_blocks, 64).astype(np.float32) - np.float32(1.0)
+        return (levels * scale).reshape(num_elements)
+
+    if ggml_type == GGML_TYPE_Q1_0:
+        # 18-byte block = fp16 scale + 16 bytes holding 128 sign bits, low bit first: 1 -> +s, 0 -> -s.
+        scale = buf[:, 0:2].copy().view("<f2").astype(np.float32)
+        bits = np.unpackbits(buf[:, 2:18], axis=1, bitorder="little").astype(np.float32)
+        return ((bits * np.float32(2.0) - np.float32(1.0)) * scale).reshape(num_elements)
 
     raise ValueError(f"Unsupported GGML type ID: {ggml_type}")

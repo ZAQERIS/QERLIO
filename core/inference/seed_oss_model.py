@@ -148,7 +148,7 @@ class SeedOssEngine:
             self.loader = GGUFLoader(gguf_path_or_loader, header_only=header_only)
             self._owns_loader = True
 
-        self.config = SeedOssConfig.from_gguf_loader(self.loader)
+        self.config = self._read_config(self.loader)
         self.memory_limit_bytes = memory_limit_bytes
 
         avail_bytes = (
@@ -223,6 +223,10 @@ class SeedOssEngine:
             self._preload_small_tensors()
             self._streamer = SequentialTensorStreamer(self.loader.path)
         self.active_sessions: int = 0
+
+    def _read_config(self, loader: GGUFLoader) -> Any:
+        """Hyper-parameters for this engine (subclasses read other families)."""
+        return SeedOssConfig.from_gguf_loader(loader)
 
     def _preload_small_tensors(self) -> None:
         for name, info in self.loader.tensors.items():
