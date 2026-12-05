@@ -226,6 +226,22 @@ class UnsupportedQuantizationError(ValueError):
     """A model's weights use a GGML type this runtime cannot decode yet."""
 
 
+class TemporarilyUnsupportedError(ValueError):
+    """A family/quantization pair that is switched off until it has been verified."""
+
+
+# (architecture, GGML type id) pairs that are blocked for now.
+TEMPORARILY_BLOCKED = {("qwen35", GGML_TYPE_Q2_0): ("Qwen3.5", "Q2_0")}
+
+
+def ensure_combination_allowed(arch, type_ids) -> None:
+    """Raise `TemporarilyUnsupportedError` for a blocked family + quantization pair."""
+    present = set(int(x) for x in type_ids)
+    for (a, t), (family, quant) in TEMPORARILY_BLOCKED.items():
+        if arch == a and t in present:
+            raise TemporarilyUnsupportedError(f"Temporarily unsupported: {family} with {quant}.")
+
+
 def ensure_decodable(type_ids) -> None:
     """Raise `UnsupportedQuantizationError` naming the first type that cannot be decoded."""
     for t in sorted(set(int(x) for x in type_ids)):

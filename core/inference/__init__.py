@@ -76,9 +76,10 @@ def load_gguf_engine(
     with GGUFLoader(gguf_path, header_only=True) as hdr:
         arch = hdr.metadata.get("general.architecture")
         tensor_types = [info.type_id for info in hdr.tensors.values()]
-    from core.inference.dequant import ensure_decodable
+    from core.inference.dequant import ensure_combination_allowed, ensure_decodable
 
     ensure_decodable(tensor_types)
+    ensure_combination_allowed(arch, tensor_types)
 
     if arch == "seed_oss":
         return SeedOssEngine(

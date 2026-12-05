@@ -43,6 +43,41 @@ def test_undecodable_type_is_a_clean_error():
         ensure_decodable([12, 34])
 
 
+def test_qwen35_with_q2_0_is_temporarily_blocked():
+    from core.inference.dequant import (
+        GGML_TYPE_Q2_0,
+        TemporarilyUnsupportedError,
+        ensure_combination_allowed,
+    )
+
+    with pytest.raises(TemporarilyUnsupportedError, match=r"^Temporarily unsupported: Qwen3\.5 with Q2_0\.$"):
+        ensure_combination_allowed("qwen35", [0, GGML_TYPE_Q2_0])
+    ensure_combination_allowed("qwen35", [0, 12, 14])
+    ensure_combination_allowed("qwen2", [GGML_TYPE_Q2_0])
+
+
+def test_load_refuses_qwen35_q2_0_before_building_an_engine(tmp_path, monkeypatch):
+    from core.inference import dequant
+    import core.inference as inf
+
+    class _Info:
+        type_id = dequant.GGML_TYPE_Q2_0
+
+    class _Hdr:
+        metadata = {"general.architecture": "qwen35"}
+        tensors = {"blk.0.ffn_up.weight": _Info()}
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *a):
+            return False
+
+    monkeypatch.setattr(inf, "GGUFLoader", lambda *a, **k: _Hdr())
+    with pytest.raises(dequant.TemporarilyUnsupportedError):
+        inf.load_gguf_engine(str(tmp_path / "x.gguf"))
+
+
 def test_piece_tokenizer_joins_by_score_and_falls_back_to_bytes():
     pieces = ["<unk>", "<s>", "</s>", "\u2581", "h", "i", "\u2581h", "\u2581hi", "<0xC3>", "<0xA9>"]
     scores = [0, 0, 0, -1, -2, -2, -1.5, -0.5, 0, 0]
